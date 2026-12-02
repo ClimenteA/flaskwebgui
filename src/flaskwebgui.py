@@ -1,15 +1,14 @@
+import hashlib
 import json
 import logging
 import multiprocessing
 import os
 import platform
-import shutil
 import signal
 import socketserver
 import subprocess
 import tempfile
 import time
-import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from multiprocessing import Process
@@ -80,6 +79,13 @@ def get_free_port():
     with socketserver.TCPServer(("localhost", 0), None) as s:
         free_port = s.server_address[1]
     return free_port
+
+
+def get_profile_dir(prefix: str) -> str:
+    """Return a persistent profile dir keyed by the current working directory."""
+    cwd = os.getcwd()
+    path_hash = hashlib.sha256(cwd.encode("utf-8")).hexdigest()
+    return os.path.join(tempfile.gettempdir(), f"{prefix}-{path_hash}")
 
 
 def kill_port(port: int):
@@ -230,9 +236,7 @@ class FlaskUI:
                 app=self.app, port=self.port, flask_socketio=self.socketio
             )
 
-        self.profile_dir = os.path.join(
-            tempfile.gettempdir(), self.profile_dir_prefix + uuid.uuid4().hex
-        )
+        self.profile_dir = get_profile_dir(self.profile_dir_prefix)
         self._write_profile_prefs()
         self.url = f"http://127.0.0.1:{self.port}"
 
@@ -309,13 +313,11 @@ class FlaskUI:
             if self.on_shutdown is not None:
                 self.on_shutdown()
             self.browser_pid = None
-            shutil.rmtree(self.profile_dir, ignore_errors=True)
             server_process.kill()
         else:
             if self.on_shutdown is not None:
                 self.on_shutdown()
             self.browser_pid = None
-            shutil.rmtree(self.profile_dir, ignore_errors=True)
             kill_port(self.port)
 
     def run(self):
