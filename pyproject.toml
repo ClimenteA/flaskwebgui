@@ -1,6 +1,6 @@
 [project]
 name = "flaskwebgui"
-version = "1.1.9"
+version = "1.1.10"
 description = "Create desktop applications with Flask/Django/FastAPI!"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -28,5 +28,30 @@ py-modules = ["flaskwebgui"]
 "" = "src"
 
 
+[tool.ruff.lint]
+ignore = ["BLE001"]
+
+
+# Dev-only dependencies (e.g. `uv sync --dev`) - never included in the
+# flaskwebgui wheel metadata, which only depends on psutil.
+[dependency-groups]
+dev = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "jinja2>=3.1",
+    "python-multipart>=0.0.9",
+]
+
+
 # uv build
 # uv publish (check file cat ~/.pypirc in home or create a fresh token in pypi)
+
+# uv add git+https://github.com/ClimenteA/flaskwebgui
+
+# uv add git+https://github.com/OWNER/REPO.git
+
+
+# uvx ruff format src/flaskwebgui.py                      # format
+# uvx ruff check --fix --select I src/flaskwebgui.py      # sort imports (apply fix)
+# uvx ruff check --select I src/flaskwebgui.py            # verify imports
+# uvx ruff format --check src/flaskwebgui.py              # verify formatting
