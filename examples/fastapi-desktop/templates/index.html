@@ -16,6 +16,37 @@
 
         <h1>FastAPI Desktop Application</h1>
 
+        {% if error %}
+        <p class="error">{{ error }}</p>
+        {% endif %}
+        {% if message %}
+        <p class="success">{{ message }}</p>
+        {% endif %}
+
+        <form method="post" action="/login">
+            <label for="email">Email</label>
+            <input
+                type="email"
+                id="email"
+                name="email"
+                autocomplete="username"
+                placeholder="you@example.com"
+                required
+            />
+
+            <label for="password">Password</label>
+            <input
+                type="password"
+                id="password"
+                name="password"
+                autocomplete="current-password"
+                placeholder="Password"
+                required
+            />
+
+            <button type="submit">Log in</button>
+        </form>
+
         <a href="\home">Go home</a>
 
     </div>

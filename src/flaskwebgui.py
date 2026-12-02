@@ -1,26 +1,31 @@
+import json
+import logging
+import multiprocessing
 import os
+import platform
 import shutil
+import signal
+import socketserver
+import subprocess
+import tempfile
 import time
 import uuid
-import signal
-import psutil
-import logging
-import tempfile
-import platform
-import subprocess
-import socketserver
-import multiprocessing
+from collections.abc import Callable
+from dataclasses import dataclass
 from multiprocessing import Process
 from threading import Thread
-from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Union
+from typing import Any
 
+import psutil
 
-logger = logging.getLogger('flaskwebgui')
+logger = logging.getLogger("flaskwebgui")
 if not logger.handlers:
-    log_level_str = os.environ.get('FLASKWEBGUI_LOG_LEVEL', 'DEBUG').upper()
+    log_level_str = os.environ.get("FLASKWEBGUI_LOG_LEVEL", "DEBUG").upper()
     log_level = getattr(logging, log_level_str, logging.WARNING)
-    logging.basicConfig(level=log_level, format='[FLASKWEBGUI] %(levelname)s - %(asctime)s - %(message)s')
+    logging.basicConfig(
+        level=log_level,
+        format="[FLASKWEBGUI] %(levelname)s - %(asctime)s - %(message)s",
+    )
 
 
 FLASKWEBGUI_USED_PORT = None
@@ -94,13 +99,13 @@ def close_application():
     kill_port(FLASKWEBGUI_USED_PORT)
 
 
-def find_browser_in_paths(browser_paths: List[str]):
+def find_browser_in_paths(browser_paths: list[str]):
     for path in browser_paths:
         if os.path.exists(path):
             return path
 
 
-browser_path_dispacher: Dict[str, Callable[[], str]] = {
+browser_path_dispacher: dict[str, Callable[[], str]] = {
     "windows": lambda: find_browser_in_paths(windows_browser_paths),
     "linux": lambda: find_browser_in_paths(linux_browser_paths),
     "darwin": lambda: find_browser_in_paths(mac_browser_paths),
@@ -139,7 +144,7 @@ class DefaultServerFlask:
             import waitress
 
             waitress.serve(app, **server_kwargs)
-        except:
+        except Exception:
             app.run(**server_kwargs)
 
 
@@ -173,11 +178,11 @@ class DefaultServerFlaskSocketIO:
         server_kwargs["flask_socketio"].run(
             server_kwargs["app"],
             port=server_kwargs["port"],
-            allow_unsafe_werkzeug=True  # required for Flask-SocketIO >=5.3.0
+            allow_unsafe_werkzeug=True,  # required for Flask-SocketIO >=5.3.0
         )
 
 
-webserver_dispacher: Dict[str, BaseDefaultServer] = {
+webserver_dispacher: dict[str, BaseDefaultServer] = {
     "fastapi": DefaultServerFastApi,
     "flask": DefaultServerFlask,
     "flask_socketio": DefaultServerFlaskSocketIO,
@@ -187,7 +192,7 @@ webserver_dispacher: Dict[str, BaseDefaultServer] = {
 
 @dataclass
 class FlaskUI:
-    server: Union[str, Callable[[Any], None]]
+    server: str | Callable[[Any], None]
     server_kwargs: dict = None
     app: Any = None
     port: int = None
@@ -196,9 +201,9 @@ class FlaskUI:
     fullscreen: bool = True
     on_startup: Callable = None
     on_shutdown: Callable = None
-    extra_flags: List[str] = None
+    extra_flags: list[str] = None
     browser_path: str = None
-    browser_command: List[str] = None
+    browser_command: list[str] = None
     socketio: Any = None
     profile_dir_prefix: str = "flaskwebgui"
     app_mode: bool = True
@@ -228,12 +233,31 @@ class FlaskUI:
         self.profile_dir = os.path.join(
             tempfile.gettempdir(), self.profile_dir_prefix + uuid.uuid4().hex
         )
+        self._write_profile_prefs()
         self.url = f"http://127.0.0.1:{self.port}"
 
         self.browser_path = (
             self.browser_path or browser_path_dispacher.get(OPERATING_SYSTEM)()
         )
         self.browser_command = self.browser_command or self.get_browser_command()
+
+    def _write_profile_prefs(self):
+        default_dir = os.path.join(self.profile_dir, "Default")
+        os.makedirs(default_dir, exist_ok=True)
+        prefs = {
+            "credentials_enable_service": False,
+            "credentials_enable_autosignin": False,
+            "profile": {
+                "password_manager_enabled": False,
+                "password_manager_leak_detection": False,
+            },
+            "autofill": {
+                "profile_enabled": False,
+                "credit_card_enabled": False,
+            },
+        }
+        with open(os.path.join(default_dir, "Preferences"), "w", encoding="utf-8") as f:
+            json.dump(prefs, f)
 
     def get_browser_command(self):
         # https://peter.sh/experiments/chromium-command-line-switches/
@@ -246,8 +270,11 @@ class FlaskUI:
             "--allow-insecure-localhost",
             "--no-first-run",
             "--disable-sync",
+            "--password-store=basic",
+            "--disable-features=PasswordManagerOnboarding,AutofillServerCommunication,PasswordLeakDetection",
+            "--disable-save-password-bubble",
         ]
-    
+
         if self.width and self.height and self.app_mode:
             flags.extend([f"--window-size={self.width},{self.height}"])
         elif self.fullscreen:
@@ -262,9 +289,8 @@ class FlaskUI:
             flags.extend(["--guest", self.url])
 
         return flags
-    
-    
-    def start_browser(self, server_process: Union[Thread, Process]):
+
+    def start_browser(self, server_process: Thread | Process):
         logger.info(f"Command: {' '.join(self.browser_command)}")
         global FLASKWEBGUI_BROWSER_PROCESS
 
@@ -274,7 +300,7 @@ class FlaskUI:
 
         if not self.auto_close:
             return
-        
+
         if self.browser_path is None:
             while self.__keyboard_interrupt is False:
                 time.sleep(1)

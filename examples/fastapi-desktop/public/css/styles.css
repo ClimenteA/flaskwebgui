@@ -1,5 +1,13 @@
 /* Custom CSS */
 
+.error {
+    color: #d32f2f;
+}
+
+.success {
+    color: #2e7d32;
+}
+
 .exit {
     float: right;
     max-width: fit-content;
