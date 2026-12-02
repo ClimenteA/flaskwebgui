@@ -1,30 +1,26 @@
-import hashlib
-import json
-import logging
-import multiprocessing
 import os
-import platform
-import signal
-import socketserver
-import subprocess
-import tempfile
+import shutil
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
+import uuid
+import signal
+import psutil
+import logging
+import tempfile
+import platform
+import subprocess
+import socketserver
+import multiprocessing
 from multiprocessing import Process
 from threading import Thread
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Union
 
-import psutil
 
-logger = logging.getLogger("flaskwebgui")
+logger = logging.getLogger('flaskwebgui')
 if not logger.handlers:
-    log_level_str = os.environ.get("FLASKWEBGUI_LOG_LEVEL", "DEBUG").upper()
+    log_level_str = os.environ.get('FLASKWEBGUI_LOG_LEVEL', 'DEBUG').upper()
     log_level = getattr(logging, log_level_str, logging.WARNING)
-    logging.basicConfig(
-        level=log_level,
-        format="[FLASKWEBGUI] %(levelname)s - %(asctime)s - %(message)s",
-    )
+    logging.basicConfig(level=log_level, format='[FLASKWEBGUI] %(levelname)s - %(asctime)s - %(message)s')
 
 
 FLASKWEBGUI_USED_PORT = None
@@ -81,25 +77,6 @@ def get_free_port():
     return free_port
 
 
-def get_profile_dir(prefix: str) -> str:
-    """Return a persistent profile dir keyed by the current working directory."""
-    cwd = os.getcwd()
-    path_hash = hashlib.sha256(cwd.encode("utf-8")).hexdigest()
-
-    if OPERATING_SYSTEM == "windows":
-        base = os.environ.get("LOCALAPPDATA") or os.path.join(
-            os.path.expanduser("~"), "AppData", "Local"
-        )
-    elif OPERATING_SYSTEM == "darwin":
-        base = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
-    else:
-        base = os.environ.get("XDG_DATA_HOME") or os.path.join(
-            os.path.expanduser("~"), ".local", "share"
-        )
-
-    return os.path.join(base, f"{prefix}-{path_hash}")
-
-
 def kill_port(port: int):
     for proc in psutil.process_iter():
         try:
@@ -117,13 +94,13 @@ def close_application():
     kill_port(FLASKWEBGUI_USED_PORT)
 
 
-def find_browser_in_paths(browser_paths: list[str]):
+def find_browser_in_paths(browser_paths: List[str]):
     for path in browser_paths:
         if os.path.exists(path):
             return path
 
 
-browser_path_dispacher: dict[str, Callable[[], str]] = {
+browser_path_dispacher: Dict[str, Callable[[], str]] = {
     "windows": lambda: find_browser_in_paths(windows_browser_paths),
     "linux": lambda: find_browser_in_paths(linux_browser_paths),
     "darwin": lambda: find_browser_in_paths(mac_browser_paths),
@@ -162,7 +139,7 @@ class DefaultServerFlask:
             import waitress
 
             waitress.serve(app, **server_kwargs)
-        except Exception:
+        except:
             app.run(**server_kwargs)
 
 
@@ -196,11 +173,11 @@ class DefaultServerFlaskSocketIO:
         server_kwargs["flask_socketio"].run(
             server_kwargs["app"],
             port=server_kwargs["port"],
-            allow_unsafe_werkzeug=True,  # required for Flask-SocketIO >=5.3.0
+            allow_unsafe_werkzeug=True  # required for Flask-SocketIO >=5.3.0
         )
 
 
-webserver_dispacher: dict[str, BaseDefaultServer] = {
+webserver_dispacher: Dict[str, BaseDefaultServer] = {
     "fastapi": DefaultServerFastApi,
     "flask": DefaultServerFlask,
     "flask_socketio": DefaultServerFlaskSocketIO,
@@ -210,7 +187,7 @@ webserver_dispacher: dict[str, BaseDefaultServer] = {
 
 @dataclass
 class FlaskUI:
-    server: str | Callable[[Any], None]
+    server: Union[str, Callable[[Any], None]]
     server_kwargs: dict = None
     app: Any = None
     port: int = None
@@ -219,9 +196,9 @@ class FlaskUI:
     fullscreen: bool = True
     on_startup: Callable = None
     on_shutdown: Callable = None
-    extra_flags: list[str] = None
+    extra_flags: List[str] = None
     browser_path: str = None
-    browser_command: list[str] = None
+    browser_command: List[str] = None
     socketio: Any = None
     profile_dir_prefix: str = "flaskwebgui"
     app_mode: bool = True
@@ -248,62 +225,15 @@ class FlaskUI:
                 app=self.app, port=self.port, flask_socketio=self.socketio
             )
 
-        self.profile_dir = get_profile_dir(self.profile_dir_prefix)
-        self._write_profile_prefs()
+        self.profile_dir = os.path.join(
+            tempfile.gettempdir(), self.profile_dir_prefix + uuid.uuid4().hex
+        )
         self.url = f"http://127.0.0.1:{self.port}"
 
         self.browser_path = (
             self.browser_path or browser_path_dispacher.get(OPERATING_SYSTEM)()
         )
         self.browser_command = self.browser_command or self.get_browser_command()
-
-    def _write_profile_prefs(self):
-        default_dir = os.path.join(self.profile_dir, "Default")
-        os.makedirs(default_dir, exist_ok=True)
-        prefs_path = os.path.join(default_dir, "Preferences")
-
-        # Merge into the existing prefs instead of replacing them, otherwise a
-        # persisted profile would lose all of Chrome's own settings on startup.
-        try:
-            with open(prefs_path, encoding="utf-8") as f:
-                prefs = json.load(f)
-            if not isinstance(prefs, dict):
-                prefs = {}
-        except (FileNotFoundError, json.JSONDecodeError):
-            prefs = {}
-
-        profile_prefs = prefs.get("profile")
-        if not isinstance(profile_prefs, dict):
-            profile_prefs = {}
-        autofill_prefs = prefs.get("autofill")
-        if not isinstance(autofill_prefs, dict):
-            autofill_prefs = {}
-
-        prefs["credentials_enable_service"] = False
-        prefs["credentials_enable_autosignin"] = False
-        profile_prefs["password_manager_enabled"] = False
-        profile_prefs["password_manager_leak_detection"] = False
-        autofill_prefs["profile_enabled"] = False
-        autofill_prefs["credit_card_enabled"] = False
-        prefs["profile"] = profile_prefs
-        prefs["autofill"] = autofill_prefs
-
-        # Write atomically so the browser never reads a partially written file.
-        fd, tmp_path = tempfile.mkstemp(
-            dir=default_dir, prefix="Preferences.", suffix=".tmp"
-        )
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(prefs, f)
-            os.replace(tmp_path, prefs_path)
-        except BaseException:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
-            raise
-
-        logger.info(f"Browser profile: {self.profile_dir}")
 
     def get_browser_command(self):
         # https://peter.sh/experiments/chromium-command-line-switches/
@@ -316,11 +246,8 @@ class FlaskUI:
             "--allow-insecure-localhost",
             "--no-first-run",
             "--disable-sync",
-            "--password-store=basic",
-            "--disable-features=PasswordManagerOnboarding,AutofillServerCommunication,PasswordLeakDetection",
-            "--disable-save-password-bubble",
         ]
-
+    
         if self.width and self.height and self.app_mode:
             flags.extend([f"--window-size={self.width},{self.height}"])
         elif self.fullscreen:
@@ -335,8 +262,9 @@ class FlaskUI:
             flags.extend(["--guest", self.url])
 
         return flags
-
-    def start_browser(self, server_process: Thread | Process):
+    
+    
+    def start_browser(self, server_process: Union[Thread, Process]):
         logger.info(f"Command: {' '.join(self.browser_command)}")
         global FLASKWEBGUI_BROWSER_PROCESS
 
@@ -346,7 +274,7 @@ class FlaskUI:
 
         if not self.auto_close:
             return
-
+        
         if self.browser_path is None:
             while self.__keyboard_interrupt is False:
                 time.sleep(1)
@@ -355,11 +283,13 @@ class FlaskUI:
             if self.on_shutdown is not None:
                 self.on_shutdown()
             self.browser_pid = None
+            shutil.rmtree(self.profile_dir, ignore_errors=True)
             server_process.kill()
         else:
             if self.on_shutdown is not None:
                 self.on_shutdown()
             self.browser_pid = None
+            shutil.rmtree(self.profile_dir, ignore_errors=True)
             kill_port(self.port)
 
     def run(self):
