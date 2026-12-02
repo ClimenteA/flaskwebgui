@@ -85,7 +85,19 @@ def get_profile_dir(prefix: str) -> str:
     """Return a persistent profile dir keyed by the current working directory."""
     cwd = os.getcwd()
     path_hash = hashlib.sha256(cwd.encode("utf-8")).hexdigest()
-    return os.path.join(tempfile.gettempdir(), f"{prefix}-{path_hash}")
+
+    if OPERATING_SYSTEM == "windows":
+        base = os.environ.get("LOCALAPPDATA") or os.path.join(
+            os.path.expanduser("~"), "AppData", "Local"
+        )
+    elif OPERATING_SYSTEM == "darwin":
+        base = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
+    else:
+        base = os.environ.get("XDG_DATA_HOME") or os.path.join(
+            os.path.expanduser("~"), ".local", "share"
+        )
+
+    return os.path.join(base, f"{prefix}-{path_hash}")
 
 
 def kill_port(port: int):
@@ -248,20 +260,50 @@ class FlaskUI:
     def _write_profile_prefs(self):
         default_dir = os.path.join(self.profile_dir, "Default")
         os.makedirs(default_dir, exist_ok=True)
-        prefs = {
-            "credentials_enable_service": False,
-            "credentials_enable_autosignin": False,
-            "profile": {
-                "password_manager_enabled": False,
-                "password_manager_leak_detection": False,
-            },
-            "autofill": {
-                "profile_enabled": False,
-                "credit_card_enabled": False,
-            },
-        }
-        with open(os.path.join(default_dir, "Preferences"), "w", encoding="utf-8") as f:
-            json.dump(prefs, f)
+        prefs_path = os.path.join(default_dir, "Preferences")
+
+        # Merge into the existing prefs instead of replacing them, otherwise a
+        # persisted profile would lose all of Chrome's own settings on startup.
+        try:
+            with open(prefs_path, encoding="utf-8") as f:
+                prefs = json.load(f)
+            if not isinstance(prefs, dict):
+                prefs = {}
+        except (FileNotFoundError, json.JSONDecodeError):
+            prefs = {}
+
+        profile_prefs = prefs.get("profile")
+        if not isinstance(profile_prefs, dict):
+            profile_prefs = {}
+        autofill_prefs = prefs.get("autofill")
+        if not isinstance(autofill_prefs, dict):
+            autofill_prefs = {}
+
+        prefs["credentials_enable_service"] = False
+        prefs["credentials_enable_autosignin"] = False
+        profile_prefs["password_manager_enabled"] = False
+        profile_prefs["password_manager_leak_detection"] = False
+        autofill_prefs["profile_enabled"] = False
+        autofill_prefs["credit_card_enabled"] = False
+        prefs["profile"] = profile_prefs
+        prefs["autofill"] = autofill_prefs
+
+        # Write atomically so the browser never reads a partially written file.
+        fd, tmp_path = tempfile.mkstemp(
+            dir=default_dir, prefix="Preferences.", suffix=".tmp"
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(prefs, f)
+            os.replace(tmp_path, prefs_path)
+        except BaseException:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+
+        logger.info(f"Browser profile: {self.profile_dir}")
 
     def get_browser_command(self):
         # https://peter.sh/experiments/chromium-command-line-switches/
